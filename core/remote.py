@@ -224,6 +224,16 @@ def package_archive():
     return buffer.getvalue()
 
 
+def system_fields(output, with_arch=False):
+    """Read the marker line, ignoring first-connection SSH warnings and motds."""
+    expected = 4 if with_arch else 3
+    for line in reversed((output or "").splitlines()):
+        parts = [part.strip() for part in line.split("|")]
+        if len(parts) == expected:
+            return parts
+    return []
+
+
 def describe_arch(machine, dpkg_arch):
     text = "{} {}".format(machine or "", dpkg_arch or "").lower()
     if "x86_64" in text or "amd64" in text:
@@ -330,8 +340,9 @@ class SshClient:
             self.emit(line)
         return result.returncode == 0, output
 
-    def upload(self, data, remote_path):
-        command = "mkdir -p $(dirname {}) && cat > {}".format(
+    def upload(self, data, remote_path, private=False):
+        prefix = "umask 077; " if private else ""
+        command = prefix + "mkdir -p $(dirname {}) && cat > {}".format(
             shlex.quote(os.path.dirname(remote_path)), shlex.quote(remote_path)
         )
         ok, _ = self.run(command, stdin=data, timeout=180)
@@ -356,16 +367,14 @@ class SshClient:
             )
             if not ok:
                 return {"ok": False, "reason": "无法连接设备"}
-            parts = output.strip().split("|")
+            parts = system_fields(output, with_arch=True)
             system_name = parts[0] if parts else ""
-            if re.search(r"MINGW|CYGWIN|MSYS|Windows|Darwin|FreeBSD", system_name, re.I):
+            if system_name != "Linux":
                 return {"ok": False, "reason": "目标不是 Linux，felisros 只部署到 Linux 设备"}
-            machine = parts[1] if len(parts) > 1 else ""
-            dpkg_arch = parts[2] if len(parts) > 2 else ""
-            home = parts[3] if len(parts) > 3 else ""
+            machine, dpkg_arch, home = parts[1:]
             arch = describe_arch(machine, dpkg_arch)
             self.emit("架构: " + arch, "info")
-            if not home:
+            if not home.startswith("/"):
                 return {"ok": False, "reason": "无法获取用户目录"}
 
             self.emit("上传 felisros 安装包", "info")
@@ -460,13 +469,12 @@ class SshClient:
             )
             if not ok:
                 return {"ok": False, "reason": "无法连接设备"}
-            fields = output.strip().split("|")
+            fields = system_fields(output)
             system_name = fields[0] if fields else ""
-            if re.search(r"MINGW|CYGWIN|MSYS|Windows|Darwin|FreeBSD", system_name, re.I):
+            if system_name != "Linux":
                 return {"ok": False, "reason": "目标不是 Linux，felisros 只部署到 Linux 设备"}
-            machine = fields[1] if len(fields) > 1 else ""
+            machine, home = fields[1:]
             arch = describe_arch(machine, "")
-            home = fields[2] if len(fields) > 2 else ""
             if not home.startswith("/"):
                 return {"ok": False, "reason": "无法获取用户目录"}
 
@@ -523,7 +531,7 @@ class SshClient:
             cfg = temp + "/deploy.json"
             versions_file = ""
             self.emit("上传 ROS 部署配置", "info")
-            if not self.run("mkdir -p {}".format(shlex.quote(temp)), timeout=60)[0]:
+            if not self.run("umask 077; mkdir -p {}".format(shlex.quote(temp)), timeout=60)[0]:
                 return {"ok": False, "reason": "无法建立远程目录"}
             payload = json.dumps(deploy or {}, ensure_ascii=False).encode("utf-8")
             if not self.upload(payload, cfg):
@@ -538,7 +546,9 @@ class SshClient:
             sudo_file = ""
             if self.sudo_password:
                 sudo_file = temp + "/sudo.txt"
-                if not self.upload(self.sudo_password.encode("utf-8"), sudo_file):
+                if not self.upload(
+                    self.sudo_password.encode("utf-8"), sudo_file, private=True
+                ):
                     return {"ok": False, "reason": "上传 sudo 凭据失败"}
                 self.run("chmod 600 {}".format(shlex.quote(sudo_file)), timeout=30)
 

@@ -142,29 +142,66 @@ def local_manifest(base_url="", build_package=True):
     return item
 
 
+def normalize_digest(expected):
+    if not isinstance(expected, str):
+        raise ValueError("安装包缺少有效的 SHA256 校验值，已拒绝更新")
+    digest = expected.strip().lower()
+    if len(digest) != 64 or any(char not in "0123456789abcdef" for char in digest):
+        raise ValueError("安装包缺少有效的 SHA256 校验值，已拒绝更新")
+    return digest
+
+
 def verify(path, expected):
-    if not expected:
-        return True
-    return sha256(path) == str(expected).strip().lower()
+    return sha256(path) == normalize_digest(expected)
 
 
 def _safe_extract(archive, target):
+    """Extract only regular files/directories, including on Python 3.8-3.11."""
     root = os.path.abspath(target)
-    for member in archive.getmembers():
+    members = archive.getmembers()
+    for member in members:
         name = member.name.replace("\\", "/")
-        parts = [part for part in name.split("/") if part not in ("", ".", "..")]
-        if name.startswith("/") or ":" in name.split("/")[0] or not parts:
+        parts = name.split("/")
+        if (
+            name.startswith("/")
+            or ".." in parts
+            or ":" in parts[0]
+            or not any(part not in ("", ".") for part in parts)
+        ):
             raise ValueError("安装包包含不安全路径，已拒绝更新")
-    try:
-        archive.extractall(target, filter="data")
-    except TypeError:
-        archive.extractall(target)
+        if member.issym() or member.islnk() or not (member.isfile() or member.isdir()):
+            raise ValueError("安装包包含链接或特殊文件，已拒绝更新")
+
+    for member in members:
+        parts = [part for part in member.name.replace("\\", "/").split("/") if part not in ("", ".")]
+        destination = os.path.abspath(os.path.join(root, *parts))
+        if os.path.commonpath([root, destination]) != root:
+            raise ValueError("安装包包含不安全路径，已拒绝更新")
+        if member.isdir():
+            os.makedirs(destination, exist_ok=True)
+            continue
+        os.makedirs(os.path.dirname(destination), exist_ok=True)
+        source = archive.extractfile(member)
+        if source is None:
+            raise ValueError("安装包文件无法读取，已拒绝更新")
+        with source, open(destination, "wb") as handle:
+            shutil.copyfileobj(source, handle)
+        if os.name != "nt":
+            os.chmod(destination, member.mode & 0o777)
 
 
 def update_config_path():
     from . import config
 
     return os.path.join(config.config_dir(), "update.json")
+
+
+def _auto_interval(value):
+    try:
+        interval = int(value or 300)
+    except (TypeError, ValueError):
+        interval = 300
+    return max(60, min(3600, interval))
 
 
 def load_auto():
@@ -180,21 +217,23 @@ def load_auto():
         return {"enabled": False, "interval": 300, "seed": ""}
     return {
         "enabled": bool(data.get("enabled")),
-        "interval": max(60, min(3600, int(data.get("interval") or 300))),
+        "interval": _auto_interval(data.get("interval")),
         "seed": str(data.get("seed") or ""),
     }
 
 
 def save_auto(settings):
+    from . import config
+
+    if not isinstance(settings, dict):
+        raise ValueError("自动更新设置必须是对象")
     path = update_config_path()
     payload = {
         "enabled": bool(settings.get("enabled")),
-        "interval": max(60, min(3600, int(settings.get("interval") or 300))),
+        "interval": _auto_interval(settings.get("interval")),
         "seed": str(settings.get("seed") or ""),
     }
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w", encoding="utf-8") as handle:
-        json.dump(payload, handle, ensure_ascii=False, indent=2)
+    config.write_private_json(path, payload)
     return payload
 
 
@@ -224,9 +263,14 @@ def install_from(path, expected="", restart=False, port=8737, report=None):
     if not os.access(parent, os.W_OK):
         raise PermissionError("程序目录不可写，无法自更新")
     staging = tempfile.mkdtemp(prefix="felisros-stage-", dir=parent)
+    target = ""
     backup = ""
     try:
-        with tarfile.open(path, "r:gz") as archive:
+        try:
+            archive = tarfile.open(path, "r:gz")
+        except tarfile.TarError as exc:
+            raise ValueError("安装包无法读取: {}".format(exc))
+        with archive:
             _safe_extract(archive, staging)
         source = os.path.join(staging, "felisros-linux")
         if not os.path.isfile(os.path.join(source, "app", "app.py")) and not os.path.isfile(
@@ -245,6 +289,7 @@ def install_from(path, expected="", restart=False, port=8737, report=None):
             os.rename(backup, ROOT)
             backup = ""
             raise
+        target = ""
         _clean_backups(parent)
         result = {
             "ok": True,
@@ -260,6 +305,8 @@ def install_from(path, expected="", restart=False, port=8737, report=None):
         return result
     finally:
         shutil.rmtree(staging, ignore_errors=True)
+        if target:
+            shutil.rmtree(target, ignore_errors=True)
 
 
 def _clean_backups(parent):

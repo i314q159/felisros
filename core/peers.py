@@ -14,6 +14,7 @@ from . import capabilities, release
 BEACON_PORT = 8738
 MAGIC = b"FELISROS1 "
 STALE_AFTER = 25
+_UPDATE_LOCK = threading.Lock()
 
 
 def normalize_url(value, default_port=8737):
@@ -39,8 +40,14 @@ def fetch_release(url, timeout=4):
     )
     with urllib.request.urlopen(request, timeout=timeout) as response:
         item = json.loads(response.read().decode("utf-8"))
-    if item.get("schema") != release.SCHEMA or not item.get("version"):
+    if (
+        not isinstance(item, dict)
+        or item.get("schema") != release.SCHEMA
+        or not isinstance(item.get("version"), str)
+        or not item.get("version")
+    ):
         raise ValueError("更新源返回的清单格式不正确")
+    item["sha256"] = release.normalize_digest(item.get("sha256"))
     item["base_url"] = base
     return item
 
@@ -150,13 +157,24 @@ class PeerBeacon:
                 item = json.loads(data[len(MAGIC) :].decode("utf-8"))
             except (ValueError, UnicodeDecodeError):
                 continue
-            if item.get("schema") != release.SCHEMA or not item.get("version"):
+            if (
+                not isinstance(item, dict)
+                or item.get("schema") != release.SCHEMA
+                or not isinstance(item.get("version"), str)
+                or not item.get("version")
+            ):
+                continue
+            try:
+                port = int(item.get("app_port") or 8737)
+            except (TypeError, ValueError):
+                continue
+            if not 1 <= port <= 65535:
                 continue
             ip = address[0]
             if ip in self.local:
                 continue
             item["ip"] = ip
-            item["port"] = int(item.get("app_port") or 8737)
+            item["port"] = port
             item["last_seen"] = int(time.time())
             item["source"] = "beacon"
             with self.lock:
@@ -264,6 +282,11 @@ def check_update(seed="", current="", peers=None, timeout=5):
 
 
 def apply_update(seed, expected="", restart=False, port=8737, report=None, timeout=180):
+    with _UPDATE_LOCK:
+        return _apply_update(seed, expected, restart, port, report, timeout)
+
+
+def _apply_update(seed, expected="", restart=False, port=8737, report=None, timeout=180):
     capabilities.allow("local_update")
     manifest = fetch_release(seed)
     target_version = manifest.get("version") or ""
@@ -280,7 +303,9 @@ def apply_update(seed, expected="", restart=False, port=8737, report=None, timeo
             temp_path, "wb"
         ) as stream:
             shutil.copyfileobj(response, stream)
-        checksum = expected or manifest.get("sha256") or ""
+        checksum = release.normalize_digest(manifest.get("sha256"))
+        if expected and release.normalize_digest(expected) != checksum:
+            raise ValueError("更新包 SHA256 与清单不一致，已拒绝更新")
         result = release.install_from(
             temp_path, checksum, restart=restart, port=port, report=report
         )
@@ -302,26 +327,37 @@ class AutoUpdater:
         self.port = int(port)
         self.stop_event = threading.Event()
         self.thread = None
+        self.lock = threading.Lock()
         self.settings = {"enabled": False, "interval": 300, "seed": ""}
 
     def configure(self, settings, peers=None):
-        self.settings = release.save_auto(settings)
-        self.stop_event.set()
-        self.thread = None
-        if self.settings["enabled"]:
+        saved = release.save_auto(settings)
+        with self.lock:
+            previous_thread = self.thread
+            self.stop_event.set()
+            self.settings = saved
             self.stop_event = threading.Event()
-            self.thread = threading.Thread(
-                target=self._loop, args=(peers or [],), daemon=True
-            )
-            self.thread.start()
-        return self.settings
+            self.thread = None
+            if saved["enabled"]:
+                self.thread = threading.Thread(
+                    target=self._loop,
+                    args=(peers or [], self.stop_event, dict(saved)),
+                    daemon=True,
+                )
+                self.thread.start()
+        if previous_thread and previous_thread.is_alive():
+            previous_thread.join(timeout=1)
+        return dict(saved)
 
-    def _loop(self, peers):
-        while not self.stop_event.wait(max(5, self.settings["interval"])):
+    def _loop(self, peers, stop_event, settings):
+        while not stop_event.wait(max(5, settings["interval"])):
+            if stop_event.is_set():
+                break
             try:
                 capabilities.allow("local_update")
+                peer_items = peers() if callable(peers) else peers
                 found = check_update(
-                    self.settings.get("seed") or "", release.VERSION, peers()
+                    settings.get("seed") or "", release.VERSION, peer_items
                 )
                 if not found.get("available"):
                     continue
@@ -337,4 +373,8 @@ class AutoUpdater:
                 self.report("自动更新失败: " + str(exc), "err")
 
     def snapshot(self):
-        return {"settings": dict(self.settings), "running": bool(self.thread and self.thread.is_alive())}
+        with self.lock:
+            return {
+                "settings": dict(self.settings),
+                "running": bool(self.thread and self.thread.is_alive()),
+            }

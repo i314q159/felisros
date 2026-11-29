@@ -1,4 +1,4 @@
-﻿import copy
+import copy
 import os
 import threading
 import time
@@ -11,6 +11,15 @@ from .remote import SshClient, redact
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PACKAGE = os.path.join(ROOT, "dist", "felisros-linux.tar.gz")
 TASKS = ("software", "ros", "rollout", "update", "update_rollout")
+SECRET_FIELDS = ("password", "sudo_password")
+
+
+def _public_device(device):
+    result = copy.deepcopy(device)
+    for key in SECRET_FIELDS:
+        result["has_" + key] = bool(result.get(key) or result.get(key + "_ref"))
+        result.pop(key, None)
+    return result
 
 
 def task_label(task):
@@ -58,11 +67,12 @@ class Fleet:
             return {
                 "running": self.running,
                 "finished": self.finished,
-                "devices": copy.deepcopy(self.devices),
+                "devices": [_public_device(device) for device in self.devices],
                 "reports": copy.deepcopy(self.reports),
                 "task": self.task,
                 "ok_count": self.ok_count,
                 "fail_count": self.fail_count,
+                "cancelled": self.cancel_flag.is_set(),
             }
 
     def report(self):
@@ -243,8 +253,7 @@ class Fleet:
         if task in ("ros", "rollout", "update_rollout") and not deploy:
             self.log("", "缺少部署配置，批量任务终止", "err")
             self.device_event("", "fail", "缺少部署配置")
-            self._finish()
-            return
+            return  # finally 里统一调用 _finish，避免重复推送 fleet_done
         label = task_label(task)
         self.log(
             "",
@@ -319,13 +328,26 @@ class Fleet:
         with self.lock:
             self.running = False
             self.finished = True
-            ok = self.fail_count == 0 and self.ok_count > 0
+            cancelled = self.cancel_flag.is_set()
+            if cancelled:
+                for device in self.devices:
+                    if device.get("status") == "pending":
+                        device["status"] = "cancelled"
+                        device["reason"] = "已取消"
+            for device in self.devices:
+                for key in SECRET_FIELDS:
+                    device.pop(key, None)
+            ok = not cancelled and self.fail_count == 0 and self.ok_count > 0
+            reports = copy.deepcopy(self.reports)
+            ok_count = self.ok_count
+            fail_count = self.fail_count
         self.bus.push(
             {
                 "type": "fleet_done",
                 "ok": ok,
-                "ok_count": self.ok_count,
-                "fail_count": self.fail_count,
-                "reports": copy.deepcopy(self.reports),
+                "cancelled": cancelled,
+                "ok_count": ok_count,
+                "fail_count": fail_count,
+                "reports": reports,
             }
         )

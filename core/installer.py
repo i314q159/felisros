@@ -110,6 +110,7 @@ class Installer:
             if self.state["running"]:
                 return False, "已经有安装任务在运行"
             self.sudo_password = sudo_password or ""
+            self.runner = Runner(on_line=self.log, sudo_password=self.sudo_password)
             self.bus = EventBus(self.bus.seq)
             self.state = self._idle()
             self.state["running"] = True
@@ -124,7 +125,8 @@ class Installer:
         self.bus.push({"type": "log", "level": "warn", "text": "收到取消请求，正在停止..."})
 
     def _run(self, config):
-        self.runner = Runner(on_line=self.log, sudo_password=self.sudo_password)
+        if self.runner is None:
+            self.runner = Runner(on_line=self.log, sudo_password=self.sudo_password)
         self.apt = Apt(self.runner)
         result = {"ok": False, "reason": "unknown"}
         try:
@@ -134,6 +136,8 @@ class Installer:
             for line in traceback.format_exc().splitlines():
                 self.log(line, "err")
         finally:
+            if self._stopped():
+                result = self._cancelled(result)
             ok = bool(result.get("ok"))
             with self.lock:
                 self.state["running"] = False
@@ -146,7 +150,7 @@ class Installer:
             self.bus.push({"type": "done", "ok": ok, "result": result})
 
     def _stopped(self):
-        return self.runner.cancelled.is_set()
+        return bool(self.runner and self.runner.cancelled.is_set())
 
     def _ensure_sudo(self):
         """提前确认 sudo 可用，避免没填密码时把每个镜像源都重试一遍。"""
@@ -170,6 +174,8 @@ class Installer:
     def _flow(self, config):
         mode = config.get("mode") or "auto"
         result = {"ok": False, "mode": mode}
+        if self._stopped():
+            return self._cancelled(result)
         self.log("felisros 开始工作", "info")
 
         self.mark("precheck", "run", "检查系统与磁盘")
@@ -265,21 +271,25 @@ class Installer:
         self.progress(48, "下载并安装 " + package)
         installed = self.apt.install_with_repair([package], report=self.note)
         self.progress(80)
-        if installed.ok:
-            deps = ros.dependencies(version)
-            if deps:
-                self.log("补充安装开发依赖: " + " ".join(deps), "info")
-                self.apt.install(deps, timeout=1800)
-            if extras:
-                self.log("按配置文件安装额外软件包: " + " ".join(extras), "info")
-                extra_result = self.apt.install(extras, timeout=1800)
-                result["extra_packages"] = extras
-                result["extra_ok"] = extra_result.ok
-                if not extra_result.ok:
-                    self.log("额外软件包安装失败, 继续验证 ROS 本体", "warn")
-        elif extras:
+        if not installed.ok:
+            detail = "\n".join(installed.out.strip().splitlines()[-3:])[-500:]
+            result["reason"] = "ROS 主包安装失败" + (": " + detail if detail else "")
+            self.log(result["reason"], "err")
+            self.mark("install", "fail", package)
+            if self._stopped():
+                return self._cancelled(result)
+            return result
+        deps = ros.dependencies(version)
+        if deps:
+            self.log("补充安装开发依赖: " + " ".join(deps), "info")
+            self.apt.install(deps, timeout=1800)
+        if extras:
+            self.log("按配置文件安装额外软件包: " + " ".join(extras), "info")
+            extra_result = self.apt.install(extras, timeout=1800)
             result["extra_packages"] = extras
-            result["extra_ok"] = False
+            result["extra_ok"] = extra_result.ok
+            if not extra_result.ok:
+                self.log("额外软件包安装失败, 继续验证 ROS 本体", "warn")
         self.progress(88)
         self.mark("install", "ok" if installed.ok else "fail", package)
         if self._stopped():
@@ -287,11 +297,17 @@ class Installer:
 
         self.mark("env", "run", "写入 shell 配置")
         shellenv.configure(self.runner, version, self.note)
+        if self._stopped():
+            self.mark("env", "fail", "已取消")
+            return self._cancelled(result)
         self.mark("env", "ok", "新终端自动生效")
         self.progress(95)
 
         self.mark("verify", "run", "检查安装结果")
         ok = ros.verify(version)
+        if self._stopped():
+            self.mark("verify", "fail", "已取消")
+            return self._cancelled(result)
         self.mark("verify", "ok" if ok else "fail", "/opt/ros/{}/setup.bash".format(version))
         self.progress(100 if ok else 96)
 

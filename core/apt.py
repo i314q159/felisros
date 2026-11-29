@@ -1,4 +1,5 @@
 import re
+import shlex
 
 LOCK_PATHS = (
     "/var/lib/dpkg/lock-frontend "
@@ -48,13 +49,23 @@ class Apt:
         # ROS 源当成不存在，误判"镜像里没有 ROS 软件包"。
         result = self.runner.run("apt-cache search ros-base", timeout=120, sudo=True)
         for line in result.out.splitlines():
-            match = re.search(r"\bros-([a-z]+)-ros-base\b", line)
+            match = re.search(r"\bros-([a-z0-9-]+)-ros-base\b", line)
             if match:
                 found[match.group(1)] = match.group(0)
         for package in ros.custom_base_packages():
             name = ros.version_for_package(package)
-            if name:
-                found[name] = package
+            if not name:
+                continue
+            policy = self.runner.run(
+                "apt-cache policy {}".format(shlex.quote(package)), timeout=120, sudo=True
+            )
+            if not policy.ok:
+                continue
+            for line in policy.out.splitlines():
+                match = re.match(r"\s*Candidate:\s*(\S+)", line)
+                if match and match.group(1) != "(none)":
+                    found[name] = package
+                    break
         return found
 
     def install(self, packages, timeout=3600, tool="apt-get", extra=""):

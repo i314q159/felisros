@@ -1,4 +1,4 @@
-﻿const state = {
+const state = {
   env: null,
   mode: "auto",
   since: 0,
@@ -283,6 +283,7 @@ function beginRun() {
   $("log").innerHTML = "";
   $("bar-fill").style.width = "0%";
   $("run-msg").textContent = "正在启动";
+  $("cancel").disabled = false;
   state.steps.forEach((step) => setStep(step.id, ""));
   state.running = true;
   show("run");
@@ -712,6 +713,7 @@ async function importFleetText(text) {
     $("fleet-sudo").value = "";
     $("fleet-task").value = data.fleet.task || "rollout";
     $("fleet-port").value = data.fleet.port || 8737;
+    $("preset-name").value = data.fleet.preset || "";
     show("fleet");
     renderDevices(data.fleet.devices);
     if (data.fleet.deploy) {
@@ -888,7 +890,7 @@ async function startFleet() {
     task: $("fleet-task").value,
     port: Number($("fleet-port").value) || 8737,
     update_seed: $("fleet-update-seed").value.trim(),
-    preset: $("preset-name").value.trim() || "default",
+    preset: $("preset-name").value.trim(),
   };
   if (!state.fleetFromServer || state.fleetDirty) {
     payload.fleet = collectFleet();
@@ -1721,7 +1723,7 @@ function restoreFleet(data) {
   $("fleet-task").value = fleet.task || "rollout";
   $("fleet-port").value = fleet.port || 8737;
   $("fleet-update-seed").value = fleet.update_seed || "";
-  if (fleet.preset) $("preset-name").value = fleet.preset;
+  $("preset-name").value = fleet.preset || "";
   show(state.view);
   renderDevices(fleet.devices);
   if (fleet.deploy) $("fleet-deploy-text").value = JSON.stringify(fleet.deploy, null, 2);
@@ -1729,11 +1731,17 @@ function restoreFleet(data) {
   $("fleet-summary").textContent = "已载入保存的设备清单";
   state.fleetFromServer = true;
   state.fleetDirty = false;
-  (data.state.devices || []).forEach((device) => {
+  ((data.state && data.state.devices) || []).forEach((device) => {
     if (device.status && device.status !== "pending") {
       setDeviceStatus(device.ip, device.status, device.reason);
     }
   });
+  renderReports((data.state && data.state.reports) || []);
+  if (data.state && data.state.running) {
+    state.fleetSince = 0;
+    state.fleetRunning = true;
+    pollFleet();
+  }
 }
 
 async function boot() {

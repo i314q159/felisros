@@ -1,5 +1,6 @@
 import os
 import shutil
+import signal
 import subprocess
 import threading
 
@@ -71,6 +72,7 @@ class Runner:
                 errors="replace",
                 bufsize=1,
                 env=self.env,
+                start_new_session=os.name != "nt",
             )
         except OSError as exc:
             self.emit(str(exc), "err")
@@ -96,7 +98,7 @@ class Runner:
             self.process.wait(timeout=timeout)
         except subprocess.TimeoutExpired:
             self.emit("命令超时, 已强制结束: " + cmd, "warn")
-            self.process.kill()
+            self._terminate(self.process)
             try:
                 self.process.wait(timeout=10)
             except subprocess.TimeoutExpired:
@@ -113,14 +115,23 @@ class Runner:
             self.emit("当前用户没有 sudo 权限: 请换用管理员账号或以 root 运行", "err")
         return Result(code, output)
 
+    def _terminate(self, proc):
+        if os.name != "nt":
+            try:
+                os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+                return
+            except OSError:
+                pass
+        try:
+            proc.kill()
+        except OSError:
+            pass
+
     def cancel(self):
         self.cancelled.set()
         proc = self.process
         if proc and proc.poll() is None:
-            try:
-                proc.kill()
-            except OSError:
-                pass
+            self._terminate(proc)
 
     def wait(self, seconds):
         return self.cancelled.wait(seconds)

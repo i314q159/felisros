@@ -3,9 +3,10 @@ import ipaddress
 import json
 import os
 import re
+import tempfile
 
 from . import ros
-from .discovery import MAX_HOSTS, normalize_networks
+from .discovery import normalize_networks
 
 VERSION_SCHEMA = "felisros/versions/v1"
 DEPLOY_SCHEMA = "felisros/deploy/v1"
@@ -81,15 +82,9 @@ def empty_presets():
 
 def save_presets(data):
     parsed = parse_presets(data)
-    MEMORY["presets"] = parsed
     path = presets_path()
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w", encoding="utf-8") as handle:
-        json.dump(parsed, handle, ensure_ascii=False, indent=2)
-    try:
-        os.chmod(path, 0o600)
-    except OSError:
-        pass
+    write_private_json(path, parsed)
+    MEMORY["presets"] = parsed
     return path
 
 
@@ -145,6 +140,28 @@ def read_json(path):
         raise ConfigError("读取文件失败: {}".format(exc))
     except ValueError as exc:
         raise ConfigError("JSON 格式错误: {}".format(exc))
+
+
+def write_private_json(path, payload):
+    """Atomically persist secrets without a permissive creation window."""
+    directory = os.path.dirname(path) or "."
+    os.makedirs(directory, exist_ok=True)
+    descriptor, temporary = tempfile.mkstemp(prefix=".felisros-", suffix=".tmp", dir=directory)
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+            if os.name != "nt":
+                os.fchmod(handle.fileno(), 0o600)
+            json.dump(payload, handle, ensure_ascii=False, indent=2)
+        os.replace(temporary, path)
+        if os.name != "nt":
+            os.chmod(path, 0o600)
+    except Exception:
+        try:
+            os.unlink(temporary)
+        except OSError:
+            pass
+        raise
+    return path
 
 
 def _text(value, field, limit=80):
@@ -240,7 +257,12 @@ def parse_versions(data):
         result["mirrors"].append(entry)
 
     known = set(ros.MIRRORS) | {item["name"] for item in result["mirrors"]}
-    for codename, names in (data.get("support") or {}).items():
+    raw_support = data.get("support")
+    if raw_support is None:
+        raw_support = {}
+    if not isinstance(raw_support, dict):
+        raise ConfigError("support 必须是对象")
+    for codename, names in raw_support.items():
         codename = _codename(codename)
         picked = []
         for name in _list(names, "support." + codename):
@@ -353,6 +375,7 @@ def parse_fleet(data):
     default_user = _user(defaults.get("username") or "root", "默认用户名")
 
     devices = []
+    seen_addresses = set()
     for raw in _list(data.get("devices", []), "devices"):
         if not isinstance(raw, dict):
             raise ConfigError("devices 里的每一项都必须是对象")
@@ -362,6 +385,9 @@ def parse_fleet(data):
             raise ConfigError("设备 IP 不合法: {!r}".format(raw.get("ip")))
         if address.version != 4:
             raise ConfigError("目前只支持 IPv4 设备")
+        if str(address) in seen_addresses:
+            raise ConfigError("设备 IP 重复: " + str(address))
+        seen_addresses.add(str(address))
         password, password_ref = _secret(raw.get("password"), "设备密码")
         sudo, sudo_ref = _secret(raw.get("sudo_password"), "设备 sudo 密码")
         devices.append(
@@ -553,15 +579,9 @@ def _fleet_on_disk(fleet):
 
 
 def save_fleet(fleet):
-    MEMORY["fleet"] = fleet
     path = fleet_path()
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w", encoding="utf-8") as handle:
-        json.dump(_fleet_on_disk(fleet), handle, ensure_ascii=False, indent=2)
-    try:
-        os.chmod(path, 0o600)
-    except OSError:
-        pass
+    write_private_json(path, _fleet_on_disk(fleet))
+    MEMORY["fleet"] = fleet
     return path
 
 
