@@ -356,6 +356,39 @@ class SshClient:
                 pass
         self.helper = None
 
+    def _wait_env(self, port, wait=25):
+        """轮询远端 /api/env，确认服务真的起来了。"""
+        ok, _ = self.run(
+            "python3 -c \"import time,urllib.request,sys\n"
+            "deadline=time.time()+{}\n"
+            "while True:\n"
+            "    try:\n"
+            "        urllib.request.urlopen('http://127.0.0.1:{}/api/env', timeout=3)\n"
+            "        break\n"
+            "    except Exception:\n"
+            "        if time.time() >= deadline:\n"
+            "            sys.exit(1)\n"
+            "        time.sleep(2)\n\"".format(int(wait), int(port)),
+            timeout=wait + 35,
+        )
+        return ok
+
+    def _service_diagnostics(self, home, launcher, port):
+        command = (
+            "echo '[proc]'; ps -ef 2>/dev/null | grep -E '{pattern}' "
+            "|| echo '进程未在运行'; "
+            "echo '[log]'; tail -40 {log} 2>/dev/null || echo '（无日志）'; "
+            "echo '[foreground]'; "
+            "timeout 6 {launcher} --no-browser --port {port} 2>&1 | tail -40"
+        ).format(
+            pattern=service.PATTERN,
+            log=shlex.quote(home + "/.local/share/felisros/app/log/app-run.log"),
+            launcher=shlex.quote(launcher),
+            port=int(port),
+        )
+        _, diag = self.run(command, timeout=60)
+        return diag
+
     def install_software(self, archive, port=8737, report=None):
         temp = "{}-{}".format(REMOTE_BASE, secrets.token_hex(3))
         try:
@@ -417,32 +450,8 @@ class SshClient:
             if not ok:
                 return {"ok": False, "reason": "启动服务失败: " + output[-300:]}
 
-            ok, output = self.run(
-                "python3 -c \"import time,urllib.request,sys\n"
-                "deadline=time.time()+25\n"
-                "while True:\n"
-                "    try:\n"
-                "        urllib.request.urlopen('http://127.0.0.1:{}/api/env', timeout=3)\n"
-                "        break\n"
-                "    except Exception:\n"
-                "        if time.time() >= deadline:\n"
-                "            sys.exit(1)\n"
-                "        time.sleep(2)\n\"".format(int(port)),
-                timeout=60,
-            )
-            if not ok:
-                _, diag = self.run(
-                    "echo '[proc]'; ps -ef 2>/dev/null "
-                    "| grep '[a]pp.py --no-browser' || echo '进程未在运行'; "
-                    "echo '[log]'; tail -40 {} 2>/dev/null || echo '（无日志）'; "
-                    "echo '[foreground]'; "
-                    "timeout 6 {launcher} --no-browser --port {port} 2>&1 | tail -40".format(
-                        shlex.quote(home + "/.local/share/felisros/app/log/app-run.log"),
-                        launcher=shlex.quote(launcher),
-                        port=int(port),
-                    ),
-                    timeout=60,
-                )
+            if not self._wait_env(port):
+                diag = self._service_diagnostics(home, launcher, port)
                 return {
                     "ok": False,
                     "reason": "安装完成但服务未响应: " + (diag[-600:] or "（无诊断输出）"),
@@ -511,9 +520,21 @@ class SshClient:
                 item["reason"] = "更新完成" if item["ok"] else "更新失败"
             if item.get("ok"):
                 self.emit("更新已写入，正在重启设备上的服务", "info")
-                self.run(
-                    service.start_command(home + "/.local/bin/felisros", port), timeout=120
+                launcher = home + "/.local/bin/felisros"
+                restarted, output = self.run(
+                    service.start_command(launcher, port), timeout=120
                 )
+                if not restarted:
+                    item["ok"] = False
+                    item["reason"] = "更新已写入但重启服务失败: " + (
+                        output[-300:] or "（无输出）"
+                    )
+                elif not self._wait_env(port):
+                    diag = self._service_diagnostics(home, launcher, port)
+                    item["ok"] = False
+                    item["reason"] = "更新完成但服务未响应: " + (
+                        diag[-600:] or "（无诊断输出）"
+                    )
             if report:
                 report(item["reason"], "ok" if item["ok"] else "err")
             return item
