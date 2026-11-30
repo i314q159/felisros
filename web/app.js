@@ -722,6 +722,8 @@ async function importFleetText(text) {
     $("fleet-sudo").value = "";
     $("fleet-task").value = data.fleet.task || "rollout";
     $("fleet-port").value = data.fleet.port || 8737;
+    $("fleet-update-seed").value = data.fleet.update_seed || "";
+    if (data.fleet.workers) $("fleet-workers").value = String(data.fleet.workers);
     $("preset-name").value = data.fleet.preset || "";
     show("fleet");
     renderDevices(data.fleet.devices);
@@ -815,6 +817,7 @@ function collectFleet() {
     update_seed: $("fleet-update-seed").value.trim(),
     preset: $("preset-name").value.trim() || "default",
     port: Number($("fleet-port").value) || 8737,
+    workers: Number($("fleet-workers").value) || 3,
     defaults: {
       username: $("fleet-user").value.trim() || "root",
       password: $("fleet-password").value,
@@ -1100,12 +1103,7 @@ async function copyGenerated() {
 
 async function applyGenerated() {
   if (!state.generated || state.generated.schema !== "felisros/fleet/v1") return;
-  const text = state.generated.text;
-  await importFleetText(text);
-  try {
-    const raw = JSON.parse(text);
-    if (raw.workers) $("fleet-workers").value = String(raw.workers);
-  } catch (exc) {}
+  await importFleetText(state.generated.text);
   $("fleet-summary").textContent = "已从配置生成器载入，可直接批量部署";
   show("fleet");
 }
@@ -1737,6 +1735,7 @@ function restoreFleet(data) {
   $("fleet-task").value = fleet.task || "rollout";
   $("fleet-port").value = fleet.port || 8737;
   $("fleet-update-seed").value = fleet.update_seed || "";
+  if (fleet.workers) $("fleet-workers").value = String(fleet.workers);
   $("preset-name").value = fleet.preset || "";
   show(state.view);
   renderDevices(fleet.devices);

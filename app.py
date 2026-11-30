@@ -242,7 +242,7 @@ def build_config(payload):
                     "username": str(item.get("username") or "").strip(),
                     "password": str(item.get("password") or ""),
                     "sudo_password": str(item.get("sudo_password") or ""),
-                    "selected": bool(item.get("selected", True)),
+                    "selected": item.get("selected", True),
                 }
             )
         raw_defaults = {
@@ -802,7 +802,7 @@ class Handler(BaseHTTPRequestHandler):
                     fleet,
                     deploy=payload.get("deploy") or fleet.get("deploy"),
                     versions=payload.get("versions") or fleet.get("versions"),
-                    workers=payload.get("workers") or 3,
+                    workers=payload.get("workers") or fleet.get("workers") or 3,
                     task=task,
                     port=port,
                     update_seed=seed,
@@ -907,11 +907,12 @@ def run_fleet(path, system, report_path=None):
     for line in config.fleet_summary(fleet):
         print("  " + line)
     manager = Fleet()
+    port = fleet.get("port") or 8737
     seed = fleet.get("update_seed") or ""
     if not seed:
         host = (lan_addresses() or ["127.0.0.1"])[0]
-        seed = "http://{}:{}".format(host, fleet.get("port") or 8737)
-    ok, message = manager.start(fleet, update_seed=seed)
+        seed = "http://{}:{}".format(host, port)
+    ok, message = manager.start(fleet, port=port, update_seed=seed)
     if not ok:
         print(message)
         return 1

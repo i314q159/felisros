@@ -351,6 +351,14 @@ def _port(value, default):
     return port if 1 <= port <= 65535 else default
 
 
+def _workers(value, default=3):
+    try:
+        workers = int(value)
+    except (TypeError, ValueError):
+        return default
+    return workers if 1 <= workers <= 99 else default
+
+
 FLEET_TASKS = ("software", "ros", "rollout", "update", "update_rollout")
 
 
@@ -390,6 +398,13 @@ def parse_fleet(data):
         seen_addresses.add(str(address))
         password, password_ref = _secret(raw.get("password"), "设备密码")
         sudo, sudo_ref = _secret(raw.get("sudo_password"), "设备 sudo 密码")
+        selected = raw.get("selected", True)
+        if not isinstance(selected, bool):
+            raise ConfigError(
+                "设备 {} 的 selected 必须是布尔值 true/false: {!r}".format(
+                    address, selected
+                )
+            )
         devices.append(
             {
                 "ip": str(address),
@@ -399,7 +414,7 @@ def parse_fleet(data):
                 "password_ref": password_ref,
                 "sudo_password": sudo,
                 "sudo_password_ref": sudo_ref,
-                "selected": bool(raw.get("selected", True)),
+                "selected": selected,
             }
         )
 
@@ -428,6 +443,7 @@ def parse_fleet(data):
         "update_seed": _text(data.get("update_seed") or "", "更新源地址", 200),
         "preset": _preset_name(data["preset"]) if data.get("preset") else "",
         "port": _port(data.get("port"), 8737),
+        "workers": _workers(data.get("workers")),
     }
 
 

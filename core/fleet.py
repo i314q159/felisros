@@ -92,11 +92,22 @@ class Fleet:
         fleet_config,
         deploy=None,
         versions=None,
-        workers=3,
+        workers=None,
         task=None,
-        port=8737,
+        port=None,
         update_seed="",
     ):
+        if workers is None:
+            workers = fleet_config.get("workers")
+        if port is None:
+            port = fleet_config.get("port") or 8737
+        try:
+            workers = int(workers or 3)
+            workers_ok = 1 <= workers <= 99
+        except (TypeError, ValueError):
+            workers_ok = False
+        if not workers_ok:
+            return False, "并发数量必须是 1-99 的整数"
         with self.lock:
             if self.running:
                 return False, "批量任务正在进行"
@@ -261,8 +272,7 @@ class Fleet:
             "info",
         )
         try:
-            pool_size = max(1, min(int(workers or 3), 99))
-            with ThreadPoolExecutor(max_workers=pool_size) as pool:
+            with ThreadPoolExecutor(max_workers=workers) as pool:
                 futures = {}
                 started_at = {}
                 for device in devices:
