@@ -128,11 +128,13 @@ class Installer:
         if self.runner is None:
             self.runner = Runner(on_line=self.log, sudo_password=self.sudo_password)
         self.apt = Apt(self.runner)
-        result = {"ok": False, "reason": "unknown"}
+        result = {"ok": False, "reason": "安装流程异常终止"}
         try:
             result = self._flow(config)
         except Exception as exc:
-            self.log("运行中出现异常: {}".format(exc), "err")
+            summary = str(exc).strip() or exc.__class__.__name__
+            result = {"ok": False, "reason": "安装异常: " + summary[:300]}
+            self.log("运行中出现异常: " + summary, "err")
             for line in traceback.format_exc().splitlines():
                 self.log(line, "err")
         finally:
@@ -319,7 +321,10 @@ class Installer:
         return result
 
     def _cancelled(self, result):
-        self.log("已取消本次安装", "warn")
+        # _flow() 与 _run() 的 finally 都会调用本方法，日志只记录一次
+        if not result.get("cancelled"):
+            self.log("已取消本次安装", "warn")
+        result["cancelled"] = True
         result["ok"] = False
         result["reason"] = "已取消"
         return result
