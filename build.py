@@ -10,9 +10,40 @@ NAME = "felisros-linux"
 COPY_FILES = ("app.py", "README.md", "build.py", "requirements.txt", "felisros.toml")
 COPY_DIRS = ("core", "web", "examples", "packaging")
 
+# 打包时显式写权限：Windows 上 os.chmod 不会产生可执行位。
+EXECUTABLE_PATHS = {"install.sh", "uninstall.sh", "bin/felisros"}
+EXECUTABLE_MODE = 0o755
+FILE_MODE = 0o644
+
 
 def ignored(path, names):
     return {name for name in names if name == "__pycache__" or name.endswith(".pyc")}
+
+
+def relative_name(name):
+    name = name.replace("\\", "/")
+    prefix = NAME + "/"
+    return name[len(prefix):] if name.startswith(prefix) else name
+
+
+def tar_filter(info):
+    if info.isdir():
+        info.mode = EXECUTABLE_MODE
+    elif relative_name(info.name) in EXECUTABLE_PATHS:
+        info.mode = EXECUTABLE_MODE
+    elif info.isreg():
+        info.mode = FILE_MODE
+    return info
+
+
+def write_zip_member(archive, path, arcname, relative):
+    info = zipfile.ZipInfo.from_file(path, arcname)
+    info.create_system = 3  # Unix，解压端才会使用 external_attr 中的权限
+    info.compress_type = zipfile.ZIP_DEFLATED
+    mode = EXECUTABLE_MODE if relative in EXECUTABLE_PATHS else FILE_MODE
+    info.external_attr = (0o100000 | mode) << 16
+    with open(path, "rb") as handle:
+        archive.writestr(info, handle.read())
 
 
 def clean(path):
@@ -91,14 +122,15 @@ def build():
     archive_zip_tmp = archive_zip + ".tmp"
     try:
         with tarfile.open(tarball_tmp, "w:gz") as archive:
-            archive.add(stage, arcname=NAME)
+            archive.add(stage, arcname=NAME, filter=tar_filter)
 
         with zipfile.ZipFile(archive_zip_tmp, "w", zipfile.ZIP_DEFLATED) as archive:
             for folder, dirs, files in os.walk(stage):
                 dirs[:] = sorted(dirs)
                 for name in sorted(files):
                     full = os.path.join(folder, name)
-                    archive.write(full, os.path.join(NAME, os.path.relpath(full, stage)))
+                    relative = os.path.relpath(full, stage).replace(os.sep, "/")
+                    write_zip_member(archive, full, NAME + "/" + relative, relative)
 
         os.replace(archive_zip_tmp, archive_zip)
         os.replace(tarball_tmp, tarball)
