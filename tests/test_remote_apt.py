@@ -32,6 +32,37 @@ class SshOutputTests(unittest.TestCase):
         self.assertIn("cat >", command)
 
 
+class RemoteRosInstallTests(unittest.TestCase):
+    def test_remote_install_runs_as_login_user_and_passes_sudo_password(self):
+        client = remote.SshClient(
+            {
+                "ip": "192.0.2.10",
+                "username": "robot",
+                "password": "ssh-password",
+                "sudo_password": "sudo-password",
+            }
+        )
+        commands = []
+
+        def fake_run(command, stdin=None, timeout=900):
+            commands.append(command)
+            return True, ""
+
+        with mock.patch.object(client, "run", side_effect=fake_run):
+            with mock.patch.object(client, "upload", return_value=True):
+                with mock.patch.object(
+                    remote, "package_archive", return_value=b"archive"
+                ):
+                    result = client.install({"version": "jazzy"})
+
+        self.assertTrue(result["ok"])
+        app_command = [cmd for cmd in commands if "app.py" in cmd][0]
+        self.assertFalse(app_command.startswith("sudo"))
+        self.assertNotIn("sudo -S", app_command)
+        self.assertTrue(app_command.startswith("FELISROS_SUDO_PASSWORD="))
+        self.assertIn("sudo.txt", app_command)
+
+
 class AptAvailabilityTests(unittest.TestCase):
     def test_custom_base_package_requires_a_candidate(self):
         runner = mock.Mock()

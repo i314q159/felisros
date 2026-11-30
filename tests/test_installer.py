@@ -70,6 +70,28 @@ class InstallerRegressionTests(unittest.TestCase):
         configure.assert_not_called()
         verify.assert_not_called()
 
+    def test_root_is_rejected_before_the_sudo_probe(self):
+        value = self._installer(Result(0))
+        with mock.patch("core.installer.is_root", return_value=True):
+            with mock.patch.object(value.runner, "run", create=True) as run:
+                ok, reason = value._ensure_sudo()
+
+        self.assertFalse(ok)
+        self.assertEqual(reason, installer.ROOT_INSTALL_DENIED)
+        run.assert_not_called()
+
+    def test_root_stops_flow_before_touching_apt(self):
+        value = self._installer(Result(0))
+        with mock.patch.object(
+            value, "_ensure_sudo", return_value=(False, installer.ROOT_INSTALL_DENIED)
+        ):
+            with mock.patch.object(value.apt, "repair") as repair:
+                result = value._flow(self._flow_config())
+
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["reason"], installer.ROOT_INSTALL_DENIED)
+        repair.assert_not_called()
+
     def test_cancel_immediately_after_start_is_not_lost(self):
         value = installer.Installer(FakeSystem())
 

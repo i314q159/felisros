@@ -22,6 +22,8 @@ CONTROL_PROFILE = {
     "codename": "noble",
 }
 
+ROOT_INSTALL_DENIED = "felisros 禁止以 root 身份安装 ROS，请改用普通用户运行并填写该用户的 sudo 密码"
+
 
 def parse_key_values(path):
     data = {}
@@ -50,11 +52,25 @@ def is_root():
 
 
 def sudo_state():
-    """本机 sudo 现状：root 直接可用、免密可用，还是必须填密码。"""
+    """本机 sudo 现状，以及是否允许在本机安装 ROS。"""
     if is_root():
-        return {"root": True, "available": True, "passwordless": True}
+        # 以 root 运行会把 shell 环境写进 root 的 home，也失去了 sudo 权限边界，
+        # 因此安装器统一禁止 root；这里同步告知界面，避免用户点下必然失败的安装。
+        return {
+            "root": True,
+            "available": True,
+            "passwordless": True,
+            "install_allowed": False,
+            "reason": ROOT_INSTALL_DENIED,
+        }
     if not shutil.which("sudo"):
-        return {"root": False, "available": False, "passwordless": False}
+        return {
+            "root": False,
+            "available": False,
+            "passwordless": False,
+            "install_allowed": False,
+            "reason": "系统里没有 sudo 命令, 无法安装 ROS, 请安装 sudo 后用普通用户运行 felisros",
+        }
     try:
         probe = subprocess.run(
             ["sudo", "-n", "true"],
@@ -65,7 +81,13 @@ def sudo_state():
         passwordless = probe.returncode == 0
     except (OSError, subprocess.SubprocessError):
         passwordless = False
-    return {"root": False, "available": True, "passwordless": passwordless}
+    return {
+        "root": False,
+        "available": True,
+        "passwordless": passwordless,
+        "install_allowed": True,
+        "reason": "",
+    }
 
 
 def free_space_gb(path="/"):

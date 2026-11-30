@@ -108,21 +108,30 @@ function renderFacts(env) {
   $("pill-mode").textContent = env.role === "control" ? "局域网控制端" : "真实安装";
 }
 
+function localInstallBlocked() {
+  const sudo = (state.env && state.env.sudo) || {};
+  return sudo.install_allowed === false;
+}
+
 function renderSudoHint(env) {
   const box = $("sudo-box");
   const hint = $("local-sudo-hint");
   if (!box || !hint) return;
   box.hidden = env.role === "control";
   const sudo = env.sudo || {};
+  const blocked = env.role !== "control" && sudo.install_allowed === false;
+  hint.className = blocked ? "hint bad" : "hint";
   if (sudo.root) {
-    hint.textContent = "当前以 root 运行，不需要 sudo 密码。";
+    hint.textContent = sudo.reason || "felisros 禁止以 root 身份安装 ROS，请改用普通用户运行。";
   } else if (!sudo.available) {
-    hint.textContent = "系统里没有 sudo，请用 root 账号运行 felisros。";
+    hint.textContent = sudo.reason || "系统里没有 sudo，无法安装 ROS；请安装 sudo 后用普通用户运行 felisros。";
   } else if (sudo.passwordless) {
     hint.textContent = "本机 sudo 免密可用，密码可以留空。";
   } else {
     hint.textContent = "写入系统源、安装软件包都需要 sudo；留空则只尝试免密或已缓存的 sudo 凭证。";
   }
+  $("start").disabled = env.role === "control" || blocked;
+  $("start").title = blocked ? hint.textContent : "";
 }
 
 function renderOptions(env) {
@@ -973,6 +982,11 @@ async function quickStart() {
 }
 
 async function startInstall() {
+  const sudo = (state.env && state.env.sudo) || {};
+  if (state.env && state.env.role !== "control" && sudo.install_allowed === false) {
+    notify(sudo.reason || "当前用户不允许安装 ROS", "bad");
+    return;
+  }
   try {
     await api("/api/start", localPayload(currentFormConfig()));
   } catch (exc) {
@@ -1336,7 +1350,7 @@ function renderRole(caps) {
     : "Linux 完整端：本机安装、设备互更新、批量部署全部可用。";
   $("update-role").className = "role-banner" + (control ? " control" : "");
   state.role = caps.role;
-  $("start").disabled = control;
+  $("start").disabled = control || localInstallBlocked();
   $("control-note").hidden = !control;
   ["update-apply", "update-auto", "update-save"].forEach((id) => {
     $(id).disabled = control;

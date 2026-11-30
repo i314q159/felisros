@@ -605,15 +605,26 @@ class SshClient:
                     return {"ok": False, "reason": "上传版本清单失败"}
                 options += " --versions " + shlex.quote(remote_dir + "/versions.json")
 
+            sudo_file = ""
+            if self.sudo_password:
+                sudo_file = remote_dir + "/sudo.txt"
+                if not self.upload(
+                    self.sudo_password.encode("utf-8"), sudo_file, private=True
+                ):
+                    return {"ok": False, "reason": "上传 sudo 凭据失败"}
+                self.run("chmod 600 {}".format(shlex.quote(sudo_file)), timeout=30)
+
             self.emit("开始远程安装，可能需要几分钟", "info")
-            command = "sudo -S -p '' python3 {} {}".format(
+            # 安装器禁止以 root 身份安装 ROS，因此不能用 sudo 启动 app.py；
+            # sudo 密码通过环境变量传入，由安装器在每条特权命令里自行提权。
+            command = "python3 {} {}".format(
                 shlex.quote(remote_dir + "/app.py"), options
             )
-            ok, output = self.run(
-                command,
-                stdin=(self.sudo_password + "\n").encode("utf-8"),
-                timeout=5400,
-            )
+            if sudo_file:
+                command = 'FELISROS_SUDO_PASSWORD="$(cat {})" '.format(
+                    shlex.quote(sudo_file)
+                ) + command
+            ok, output = self.run(command, timeout=5400)
             tail = "\n".join(output.splitlines()[-3:])
             result = {"ok": ok, "reason": "远程安装完成" if ok else ("远程安装失败: " + tail)}
             if report:

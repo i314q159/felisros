@@ -112,7 +112,7 @@ class Runner:
         elif code != 0 and ("incorrect password" in output or "Sorry, try again" in output):
             self.emit("sudo 密码错误: 请检查填写的 sudo 密码", "err")
         elif code != 0 and "not in the sudoers file" in output:
-            self.emit("当前用户没有 sudo 权限: 请换用管理员账号或以 root 运行", "err")
+            self.emit("当前用户没有 sudo 权限: 请换用有 sudo 权限的账号", "err")
         return Result(code, output)
 
     def _terminate(self, proc):

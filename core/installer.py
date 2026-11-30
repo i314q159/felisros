@@ -5,7 +5,7 @@ import traceback
 from . import ros, rosrepo, shellenv, sysrepo
 from .apt import Apt
 from .runner import Runner
-from .system import is_root
+from .system import ROOT_INSTALL_DENIED, is_root
 
 STEPS = [
     {"id": "precheck", "title": "环境检查"},
@@ -154,10 +154,10 @@ class Installer:
 
     def _ensure_sudo(self):
         """提前确认 sudo 可用，避免没填密码时把每个镜像源都重试一遍。"""
+        if is_root():
+            return False, ROOT_INSTALL_DENIED
         if not self.runner.which("sudo"):
-            if is_root():
-                return True, ""
-            return False, "系统里没有 sudo 命令, 请以 root 身份运行 felisros"
+            return False, "系统里没有 sudo 命令, 无法安装 ROS, 请安装 sudo 后用普通用户运行 felisros"
         probe = self.runner.run("true", timeout=60, sudo=True, quiet=True)
         if probe.ok:
             if not self.sudo_password:
@@ -166,7 +166,7 @@ class Installer:
                 self.log("sudo 密码校验通过", "ok")
             return True, ""
         if probe.hit("not in the sudoers file", "不在 sudoers"):
-            return False, "当前用户没有 sudo 权限, 请换用管理员账号或以 root 运行"
+            return False, "当前用户没有 sudo 权限, 请换用有 sudo 权限的账号"
         if self.sudo_password:
             return False, "sudo 密码不正确, 请重新填写本机的 sudo 密码"
         return False, "安装 ROS 需要 sudo 密码, 请在安装页面填写本机 sudo 密码"
@@ -218,7 +218,7 @@ class Installer:
         sudo_ok, sudo_reason = self._ensure_sudo()
         if not sudo_ok:
             self.log(sudo_reason, "err")
-            self.mark("precheck", "fail", "sudo 不可用")
+            self.mark("precheck", "fail", "安装权限不可用")
             result["reason"] = sudo_reason
             return result
         self.apt.repair()
