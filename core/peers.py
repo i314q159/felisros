@@ -232,6 +232,11 @@ class PeerBeacon:
 
 
 def check_update(seed="", current="", peers=None, timeout=5):
+    """检查所有候选更新源。
+
+    checked / reachable 只统计成功取回清单的源；没有任何源可访问时 ok 为 False，
+    批量更新据此把任务标为失败，而不是误报「已是最新版本」。
+    """
     current = current or release.VERSION
     candidates = []
     if seed:
@@ -252,17 +257,29 @@ def check_update(seed="", current="", peers=None, timeout=5):
             continue
         if best is None or release.compare(manifest.get("version"), best.get("version")) > 0:
             best = manifest
+    # 只有真正取回清单的源才算「已检查」，连接失败的源不能计入，
+    # 否则批量更新会把「所有源都连不上」误报成「已是最新版本」。
+    reachable = len(candidates) - len(errors)
+    failed = len(errors)
     if not best:
-        checked = len(candidates)
+        if not candidates:
+            message = "未配置更新源，请先填写更新源地址"
+            ok = False
+        elif not reachable:
+            message = "无法访问任何更新源（已尝试 {} 个）".format(failed)
+            ok = False
+        else:
+            message = "已检查 {} 个更新源，当前已是最新版本".format(reachable)
+            ok = True
         return {
-            "ok": True,
+            "ok": ok,
             "available": False,
             "version": current,
             "seed": "",
-            "checked": checked,
-            "message": "已检查 {} 个更新源，当前已是最新版本".format(checked)
-            if checked
-            else "未发现可访问的更新源，请手动填写地址",
+            "checked": reachable,
+            "reachable": reachable,
+            "failed": failed,
+            "message": message,
             "errors": errors[:4],
         }
     return {
@@ -276,7 +293,9 @@ def check_update(seed="", current="", peers=None, timeout=5):
         "download_url": best.get("download_url")
         or best["base_url"] + "/download/" + release.PACKAGE_NAME,
         "install_url": best.get("install_url") or best["base_url"] + "/install.sh",
-        "checked": len(candidates),
+        "checked": reachable,
+        "reachable": reachable,
+        "failed": failed,
         "message": "发现新版本 " + best["version"],
     }
 

@@ -166,6 +166,49 @@ class PeerInputTests(unittest.TestCase):
         self.assertNotIn("192.0.2.11", beacon.peers)
 
 
+class CheckUpdateTests(unittest.TestCase):
+    def test_all_sources_unreachable_is_not_reported_as_success(self):
+        with mock.patch.object(peers, "fetch_release", side_effect=OSError("timed out")):
+            found = peers.check_update("http://192.0.2.10:1", "0.1.0", [])
+
+        self.assertFalse(found["ok"])
+        self.assertFalse(found["available"])
+        self.assertEqual(found["checked"], 0)
+        self.assertEqual(found["failed"], 1)
+        self.assertIn("无法访问任何更新源", found["message"])
+        self.assertNotIn("已是最新版本", found["message"])
+
+    def test_missing_source_is_not_reported_as_latest(self):
+        found = peers.check_update("", "0.1.0", [])
+
+        self.assertFalse(found["ok"])
+        self.assertEqual(found["checked"], 0)
+        self.assertIn("未配置更新源", found["message"])
+
+    def test_failed_sources_are_not_counted_as_checked(self):
+        manifest = {"schema": release.SCHEMA, "version": "0.1.0", "base_url": "http://a"}
+        with mock.patch.object(
+            peers, "fetch_release", side_effect=[OSError("down"), manifest]
+        ):
+            found = peers.check_update("http://a", "0.1.0", [{"base_url": "http://b"}])
+
+        self.assertTrue(found["ok"])
+        self.assertFalse(found["available"])
+        self.assertEqual(found["checked"], 1)
+        self.assertEqual(found["failed"], 1)
+        self.assertIn("已检查 1 个", found["message"])
+
+    def test_available_update_reports_source_counts(self):
+        manifest = {"schema": release.SCHEMA, "version": "0.2.0", "base_url": "http://a"}
+        with mock.patch.object(peers, "fetch_release", return_value=manifest):
+            found = peers.check_update("http://a", "0.1.0", [])
+
+        self.assertTrue(found["ok"])
+        self.assertTrue(found["available"])
+        self.assertEqual(found["checked"], 1)
+        self.assertEqual(found["failed"], 0)
+
+
 class AutoUpdaterTests(unittest.TestCase):
     def test_reconfigure_stops_previous_thread(self):
         updater = peers.AutoUpdater()

@@ -1411,9 +1411,11 @@ async function loadPeers() {
 async function checkUpdate() {
   $("update-status").textContent = "正在检查更新源…";
   const data = await api("/api/update/check", { seed: $("update-seed").value.trim() });
+  const failed = Number(data.failed) || 0;
   const lines = [
     data.message || "检查完成",
-    "当前版本: " + data.version + " · 检查源: " + data.checked,
+    "当前版本: " + data.version + " · 已检查源: " + (Number(data.checked) || 0) +
+      (failed ? "（" + failed + " 个不可达）" : ""),
   ];
   if (data.available) {
     lines.push("最新版本: " + data.version + " · 来自 " + data.seed);

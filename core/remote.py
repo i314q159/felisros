@@ -164,7 +164,15 @@ def done(ok, version, reason):
 try:
     check = request("/api/update/check", {"seed": seed})
     if not check.get("available"):
-        done(True, check.get("version", ""), "已是最新版本")
+        if check.get("ok") is False:
+            # 没有任何更新源可访问时不能当成功：批量任务必须能在控制端看到失败。
+            reason = str(check.get("message") or "无法访问任何更新源")
+            errors = check.get("errors") or []
+            if errors:
+                reason += ": " + str(errors[0])
+            done(False, "", reason)
+            raise SystemExit(1)
+        done(True, check.get("version", ""), check.get("message") or "已是最新版本")
         raise SystemExit(0)
     applied = request("/api/update/apply", {
         "seed": check.get("seed") or seed,
