@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40" role="img" aria-label="felisros 猫猫图标">
+  <rect x="0.5" y="0.5" width="39" height="39" rx="9" fill="#eef2f8" stroke="#d6dfeb" stroke-width="1"/>
+  <g fill="none" stroke="#1f3a5f" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M11 17 L12.5 9 L18 12.5"/>
+    <path d="M29 17 L27.5 9 L22 12.5"/>
+    <path d="M11 17 C11 25 15 30 20 30 C25 30 29 25 29 17"/>
+    <path d="M17 23.5 Q20 26 23 23.5"/>
+  </g>
+  <g fill="#1f3a5f">
+    <circle cx="16" cy="19" r="1.4"/>
+    <circle cx="24" cy="19" r="1.4"/>
+  </g>
+</svg>
