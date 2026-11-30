@@ -522,7 +522,7 @@ def fleet_path():
 
 def clear():
     MEMORY["manifest"] = None
-    MEMORY["fleet"] = None
+    # 这里只清除版本清单；设备清单由 /api/fleet/* 管理，不能顺手清掉。
     ros.reset_overlays()
     path = versions_path()
     if os.path.isfile(path):
