@@ -99,7 +99,14 @@ def _deb_entries(lines):
             continue
         rest = parts[1:]
         if rest and rest[0].startswith("["):
-            rest = rest[1:]
+            # shlex 会把 [arch=amd64 signed-by=...] 拆成多个 token，
+            # 必须跳过整个选项段直到以 ] 结尾的 token，而不是只丢第一个。
+            for index, token in enumerate(rest):
+                if token.endswith("]"):
+                    rest = rest[index + 1:]
+                    break
+            else:
+                continue
         if len(rest) >= 2:
             yield rest[0], rest[1]
 
