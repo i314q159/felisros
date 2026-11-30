@@ -1376,10 +1376,10 @@ function renderPeers(peers) {
     })
     .join("");
   $("peer-body").querySelectorAll(".peer-apply").forEach((button) => {
-    button.addEventListener("click", () => {
+    button.addEventListener("click", guard(() => {
       $("update-seed").value = button.dataset.seed;
-      applyUpdate();
-    });
+      return applyUpdate();
+    }));
   });
 }
 
@@ -1421,17 +1421,23 @@ async function checkUpdate() {
   }
   if (data.errors && data.errors.length) lines.push("无法访问: " + data.errors.join("; "));
   $("update-status").textContent = lines.join("\n");
-  updateLine(lines[0], data.available ? "ok" : "info");
+  updateLine(lines[0], data.available ? "ok" : data.ok === false ? "err" : "info");
 }
 
 async function applyUpdate() {
   const seed = $("update-seed").value.trim();
   if (!seed) throw new Error("请先填写更新源地址，或从设备列表中选择一台");
   $("update-status").textContent = "正在从 " + seed + " 拉取更新…";
-  const data = await api("/api/update/apply", { seed, restart: true });
-  $("update-status").textContent = data.message || data.reason || "更新结束";
-  updateLine($("update-status").textContent, "ok");
-  startUpdatePoll();
+  try {
+    const data = await api("/api/update/apply", { seed, restart: true });
+    $("update-status").textContent = data.message || data.reason || "更新结束";
+    updateLine($("update-status").textContent, "ok");
+    startUpdatePoll();
+  } catch (exc) {
+    $("update-status").textContent = "更新失败: " + (exc.message || exc);
+    updateLine($("update-status").textContent, "err");
+    throw exc;
+  }
 }
 
 function stopUpdatePoll() {
@@ -1467,7 +1473,9 @@ async function probePeers() {
     inputId: "update-network",
   });
   const ips = (found.devices || []).map((device) => device.ip);
-  const result = await api("/api/peers/probe", { ips, port: 8737 });
+  // 使用本机实际配置的服务端口，兼容通过 --port 改过端口的设备
+  const port = (state.lan && state.lan.port) || Number(window.location.port) || 8737;
+  const result = await api("/api/peers/probe", { ips, port });
   const peers = result.peers || [];
   renderPeers(peers);
   $("update-status").textContent = "探测 " + ips.length + " 台设备，发现 " + peers.length + " 个更新源\n" + (found.logs || []).join("\n");
