@@ -518,7 +518,12 @@ class Handler(BaseHTTPRequestHandler):
         if route in ("/", "/index.html"):
             return self.send_file(os.path.join(WEB_ROOT, "index.html"))
         target = os.path.normpath(os.path.join(WEB_ROOT, route.lstrip("/")))
-        if os.path.commonpath([WEB_ROOT, target]) != WEB_ROOT:
+        try:
+            # Windows 下不同盘符会抛 ValueError（Path is on mount 'C:', start on mount 'D:'）。
+            inside_root = os.path.commonpath([WEB_ROOT, target]) == WEB_ROOT
+        except ValueError:
+            inside_root = False
+        if not inside_root:
             return self.send_json({"error": "forbidden"}, 403)
         return self.send_file(target)
 
@@ -1027,6 +1032,7 @@ def main(argv=None):
                 found["seed"],
                 expected=found.get("sha256") or "",
                 restart=not args.no_restart,
+                port=args.port,
             )
             print(json.dumps(result, ensure_ascii=False, indent=2))
             return 0 if result.get("ok") else 1
