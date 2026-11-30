@@ -1,7 +1,8 @@
 __pycache__/
+/.venv/
 /dist/
 /log/
 /.playwright-cli/
 /.workbuddy/
-/.venv/
 /.qoder-input-images/
+/todo.md
