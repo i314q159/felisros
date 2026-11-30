@@ -2,6 +2,11 @@ import glob
 import os
 import re
 
+try:
+    import pwd
+except ImportError:  # Windows 控制端没有 pwd，安装流程只在 Linux 目标机执行
+    pwd = None
+
 BLOCK_START = "# >>> felisros >>>"
 BLOCK_END = "# <<< felisros <<<"
 CMAKE_GLOB = "/opt/ros/*/share/rosidl_adapter/cmake/rosidl_adapt_interfaces.cmake"
@@ -14,8 +19,26 @@ def home_dir():
     return os.path.expanduser("~"), None
 
 
-def rc_path(home):
-    shell = os.environ.get("SHELL", "/bin/bash")
+def login_shell(user=None):
+    """目标用户（缺省当前用户）的 login shell，例如 /bin/bash；查不到时返回空串。"""
+    if pwd is None:
+        return ""
+    try:
+        entry = pwd.getpwnam(user) if user else pwd.getpwuid(os.getuid())
+    except (KeyError, OSError):
+        return ""
+    return entry.pw_shell or ""
+
+
+def rc_path(home, user=None):
+    """按目标用户的 login shell 选择 rc 文件：zsh 用 .zshrc，其余默认 .bashrc。
+
+    sudo 下当前进程的 $SHELL 是 root 的 shell，不能用来判断目标用户；
+    只有查不到目标用户时才退回 $SHELL。
+    """
+    shell = login_shell(user)
+    if not shell and not user:
+        shell = os.environ.get("SHELL", "")
     return os.path.join(home, ".zshrc" if shell.endswith("zsh") else ".bashrc")
 
 
@@ -24,12 +47,21 @@ def strip_block(text):
     return re.sub(pattern, "", text, flags=re.S)
 
 
+def setup_script(version, rc):
+    """zsh 且该 ROS 版本自带 setup.zsh 时优先使用；ROS 1 只有 setup.bash。"""
+    if rc.endswith(".zshrc"):
+        zsh_setup = "/opt/ros/{}/setup.zsh".format(version)
+        if os.path.exists(zsh_setup):
+            return zsh_setup
+    return "/opt/ros/{}/setup.bash".format(version)
+
+
 def write_block(path, version):
     existing = ""
     if os.path.exists(path):
         with open(path, encoding="utf-8", errors="replace") as handle:
             existing = handle.read()
-    body = "{}\nsource /opt/ros/{}/setup.bash\n{}\n".format(BLOCK_START, version, BLOCK_END)
+    body = "{}\nsource {}\n{}\n".format(BLOCK_START, setup_script(version, path), BLOCK_END)
     with open(path, "w", encoding="utf-8") as handle:
         handle.write(strip_block(existing).rstrip("\n") + "\n\n" + body)
 
@@ -52,7 +84,7 @@ def fix_rosidl(runner, report=None):
 
 def configure(runner, version, report=None):
     home, owner = home_dir()
-    path = rc_path(home)
+    path = rc_path(home, owner)
     write_block(path, version)
     if owner:
         runner.run("chown {} {}".format(owner, path), sudo=True)

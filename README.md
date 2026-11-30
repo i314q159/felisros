@@ -392,7 +392,7 @@ python3 app.py --apply-update --update-seed http://192.168.1.20:8737
 | `ros.py` | `sources_for()`、`recommend()`、`pick_available()` | 版本表 + `ros_dist_dic` / `ros2_dist_dic` 能力矩阵 |
 | `keys.py` | `install()` | 早期「多来源下载公钥 + 指纹校验」方案，现已不再被调用（文件保留）；当前由 `rosrepo.py` 使用内置公钥 |
 | `rosrepo.py` | `ensure()`、`existing()`、`stale_mirrors()` | 复用设备已有 ROS 源、内置公钥 `signed-by` 写源、坏包 HEAD 探测（403/404/410 换源） |
-| `shellenv.py` | `configure()` | 写 `.bashrc` + 修复 `rosidl_adapt_interfaces.cmake` 中文路径编译问题 |
+| `shellenv.py` | `configure()` | 按用户 login shell 写 `.bashrc` / `.zshrc`（zsh 优先 `setup.zsh`）+ 修复 `rosidl_adapt_interfaces.cmake` 中文路径编译问题 |
 | `installer.py` | `Installer.start()`、`EventBus.since()` | 菜单流程 + 状态机 + 日志，替换为事件流 |
 | `config.py` | `parse_versions()`、`parse_deploy()`、`parse_fleet()`、`upsert_preset()`、`redact_presets()` | 新增：版本清单 / 部署配置 / 设备清单 / 凭据预设的校验、持久化和脱敏 |
 | `discovery.py` | `default_network()`、`discover()`、`classify_os()` | 新增：网段识别、ping / SSH 横幅 / TTL / 8737 端口嗅探 Linux 设备 |
