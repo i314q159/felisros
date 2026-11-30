@@ -1,3 +1,4 @@
+<!-- markdownlint-disable MD033 MD041 -->
 <p align="center">
   <img src="web/felis.svg" width="96" height="96" alt="felisros 猫猫图标">
 </p>
@@ -5,6 +6,7 @@
 <h1 align="center">felisros</h1>
 
 <p align="center"><strong>ROS 1 / ROS 2 图形化安装与局域网部署工具。</strong></p>
+<!-- markdownlint-enable MD033 MD041 -->
 
 把版本选择、镜像测速、系统源切换、依赖修复这些麻烦事变成点选操作；一台设备装好后，还能把软件、更新和配置批量推送到整个局域网。
 
