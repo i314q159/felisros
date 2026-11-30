@@ -4,7 +4,7 @@ import threading
 import unittest
 from unittest import mock
 
-from core import installer, ros, rosrepo, shellenv
+from core import installer, ros, rosrepo, shellenv, sysrepo
 from core.runner import Result, Runner
 
 
@@ -116,6 +116,72 @@ class InstallerRegressionTests(unittest.TestCase):
 
         self.assertFalse(result["ok"])
         self.assertEqual(result["reason"], "已取消")
+
+    def test_flow_exception_is_reported_in_reason(self):
+        value = self._installer(Result(0))
+        with mock.patch.object(value, "_flow", side_effect=RuntimeError("apt lock busy")):
+            value._run(self._flow_config())
+
+        result = value.state["result"]
+        self.assertFalse(result["ok"])
+        self.assertIn("apt lock busy", result["reason"])
+        self.assertNotIn("unknown", result["reason"])
+        self.assertEqual(value.state["message"], result["reason"])
+
+    def test_cancel_is_logged_only_once(self):
+        value = self._installer(Result(0))
+        value.runner.cancelled.set()
+        with mock.patch.object(
+            value, "_flow", side_effect=lambda config: value._cancelled({"ok": False})
+        ):
+            value._run(self._flow_config())
+
+        messages = [
+            event["text"]
+            for event in value.bus.events
+            if event.get("type") == "log" and "已取消本次安装" in event.get("text", "")
+        ]
+        self.assertEqual(messages, ["已取消本次安装"])
+        self.assertEqual(value.state["result"]["reason"], "已取消")
+        self.assertFalse(value.state["ok"])
+
+    def test_unrecoverable_system_source_failure_stops_before_ros_source(self):
+        value = self._installer(Result(0))
+        config = dict(self._flow_config(), change_system_source=True)
+        with mock.patch.object(value, "_ensure_sudo", return_value=(True, "")):
+            with mock.patch.object(
+                sysrepo,
+                "switch",
+                return_value={
+                    "source": None,
+                    "preserved": False,
+                    "reason": "系统源切换失败且无法恢复原配置",
+                },
+            ):
+                with mock.patch.object(rosrepo, "ensure") as ensure:
+                    result = value._flow(config)
+
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["reason"], "系统源切换失败且无法恢复原配置")
+        ensure.assert_not_called()
+
+    def test_restored_system_source_continues_with_ros_source(self):
+        value = self._installer(Result(0))
+        config = dict(self._flow_config(), change_system_source=True)
+        with mock.patch.object(value, "_ensure_sudo", return_value=(True, "")):
+            with mock.patch.object(
+                sysrepo, "switch", return_value={"source": None, "preserved": True, "reason": ""}
+            ):
+                with mock.patch.object(
+                    rosrepo,
+                    "ensure",
+                    return_value=([{"mirror": "ustc"}], {"jazzy": "ros-jazzy-ros-base"}),
+                ):
+                    with mock.patch.object(shellenv, "configure"):
+                        with mock.patch.object(ros, "verify", return_value=True):
+                            result = value._flow(config)
+
+        self.assertTrue(result["ok"])
 
     @unittest.skipIf(os.name == "nt", "POSIX process groups are not available on Windows")
     def test_cancel_terminates_the_whole_process_group(self):

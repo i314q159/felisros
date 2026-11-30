@@ -231,9 +231,18 @@ class Installer:
         if config.get("change_system_source", True):
             self.mark("syssource", "run", "测速并切换系统软件源")
             self.progress(8)
-            source = sysrepo.switch(self.runner, self.apt, self.system, self.note)
+            switched = sysrepo.switch(self.runner, self.apt, self.system, self.note)
+            source = switched.get("source")
             result["system_source"] = source
-            self.mark("syssource", "ok" if source else "warn", "已切换" if source else "保留原配置")
+            if source:
+                self.mark("syssource", "ok", "已切换")
+            elif switched.get("preserved", True):
+                self.mark("syssource", "warn", "保留原配置")
+            else:
+                # 原 sources 已被破坏且回滚失败，继续装 ROS 只会在 apt 上连锁失败。
+                result["reason"] = switched.get("reason") or "系统软件源切换失败且无法恢复原配置"
+                self.mark("syssource", "fail", result["reason"])
+                return result
             if self._stopped():
                 return self._cancelled(result)
         else:

@@ -1,4 +1,5 @@
 import os
+import secrets
 import tempfile
 import time
 import urllib.error
@@ -37,6 +38,14 @@ SYSTEM_LIST = "/etc/apt/sources.list"
 DEB822_LIST = "/etc/apt/sources.list.d/ubuntu.sources"
 BACKUP_SUFFIX = ".felisros.bak"
 
+# ubuntu-ports 只承载 arm/ppc64el/s390x 等非 x86 架构；
+# i386 的软件包在普通归档镜像里，ports 的 Release 虽然存在但缺少 binary-i386。
+UBUNTU_ARCHIVE_ARCHES = {"amd64", "i386"}
+
+# non-free-firmware 从 Debian 12 (bookworm) 才开始拆分出来，
+# buster/bullseye 等旧版本写入该组件会让 apt update 直接失败。
+DEBIAN_FIRMWARE_CODENAMES = {"bookworm", "trixie", "forky", "sid"}
+
 
 def is_debian(system):
     return system.distro.startswith("debian")
@@ -45,9 +54,15 @@ def is_debian(system):
 def candidates(system):
     if is_debian(system):
         return DEBIAN_MIRRORS
-    if system.arch == "amd64":
+    if system.arch in UBUNTU_ARCHIVE_ARCHES:
         return UBUNTU_MIRRORS
     return UBUNTU_PORTS_MIRRORS
+
+
+def debian_components(codename):
+    if codename in DEBIAN_FIRMWARE_CODENAMES:
+        return "main contrib non-free non-free-firmware"
+    return "main contrib non-free"
 
 
 def measure(url, codename, timeout=4):
@@ -92,7 +107,7 @@ def uses_deb822(system):
 def render(system, url):
     codename = system.codename
     if is_debian(system):
-        components = "main contrib non-free non-free-firmware"
+        components = debian_components(codename)
         return "\n".join(
             "deb {0} {1} {2}".format(url, suite, components)
             for suite in (
@@ -134,8 +149,44 @@ def backup(runner, path):
     return target if result.ok else None
 
 
+def target_path(system):
+    return DEB822_LIST if uses_deb822(system) else SYSTEM_LIST
+
+
+def snapshot(runner, system):
+    """保存当前系统源文件的副本，供全部候选源失败时回滚。
+
+    返回 None 表示无法备份，此时调用方应放弃切换，避免把 apt 源改坏。
+    """
+    target = target_path(system)
+    if not runner.run("test -e " + target, quiet=True).ok:
+        return {"target": target, "existed": False, "path": ""}
+    path = "/tmp/felisros-sources-" + secrets.token_hex(4) + ".bak"
+    if not runner.run("cp -p {} {}".format(target, path), sudo=True, quiet=True).ok:
+        return None
+    return {"target": target, "existed": True, "path": path}
+
+
+def restore(runner, state):
+    if not state:
+        return False
+    target = state["target"]
+    if state["existed"]:
+        ok = runner.run(
+            "cp -p {0} {1}".format(state["path"], target), sudo=True, quiet=True
+        ).ok
+        discard(runner, state)
+        return ok
+    return runner.run("rm -f " + target, sudo=True, quiet=True).ok
+
+
+def discard(runner, state):
+    if state and state.get("path"):
+        runner.run("rm -f " + state["path"], sudo=True, quiet=True)
+
+
 def write(runner, system, url):
-    target = DEB822_LIST if uses_deb822(system) else SYSTEM_LIST
+    target = target_path(system)
     data = render(system, url)
     handle = tempfile.NamedTemporaryFile("w", suffix=".list", delete=False, encoding="utf-8")
     try:
