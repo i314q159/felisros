@@ -320,17 +320,23 @@ class Handler(BaseHTTPRequestHandler):
     update_bus = None
     lan_mode = False
     port = 8737
+    max_body_bytes = 2 * 1024 * 1024
     protocol_version = "HTTP/1.1"
 
     def log_message(self, fmt, *args):
         return
 
-    def send_json(self, payload, status=200):
+    def send_json(self, payload, status=200, close=False):
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        if close:
+            # 拒绝请求时如果正文没读干净，keep-alive 连接下一段正文会被当成下一请求解析
+            self.close_connection = True
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
+        if close:
+            self.send_header("Connection", "close")
         self.end_headers()
         self.wfile.write(body)
 
@@ -512,18 +518,29 @@ class Handler(BaseHTTPRequestHandler):
         if route in ("/", "/index.html"):
             return self.send_file(os.path.join(WEB_ROOT, "index.html"))
         target = os.path.normpath(os.path.join(WEB_ROOT, route.lstrip("/")))
-        if not target.startswith(WEB_ROOT):
+        if os.path.commonpath([WEB_ROOT, target]) != WEB_ROOT:
             return self.send_json({"error": "forbidden"}, 403)
         return self.send_file(target)
 
     def do_POST(self):
         parsed = urlparse(self.path)
-        length = int(self.headers.get("Content-Length") or 0)
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except (TypeError, ValueError):
+            return self.fail(ConfigError("Content-Length 必须是整数"))
+        if length < 0:
+            return self.fail(ConfigError("Content-Length 不能为负数"))
+        if length > self.max_body_bytes:
+            return self.send_json(
+                {"ok": False, "message": "请求正文过大"}, 413, close=True
+            )
         raw = self.rfile.read(length) if length else b""
         try:
             payload = json.loads(raw or b"{}")
         except ValueError:
-            payload = {}
+            return self.fail(ConfigError("请求正文不是有效的 JSON"))
+        if not isinstance(payload, dict):
+            return self.fail(ConfigError("请求正文必须是 JSON 对象"))
         route = parsed.path
 
         if route == "/api/peers/probe":
@@ -562,13 +579,16 @@ class Handler(BaseHTTPRequestHandler):
             if restart is None:
                 restart = True
             self.update_report("开始从更新源拉取新版本", "info")
-            result = peers.apply_update(
-                payload.get("seed") or "",
-                expected=payload.get("sha256") or "",
-                restart=bool(restart),
-                port=self.port,
-                report=self.update_report,
-            )
+            try:
+                result = peers.apply_update(
+                    payload.get("seed") or "",
+                    expected=payload.get("sha256") or "",
+                    restart=bool(restart),
+                    port=self.port,
+                    report=self.update_report,
+                )
+            except (ValueError, OSError) as exc:
+                return self.fail(exc)
             self.update_report(
                 result.get("message") or result.get("reason") or "更新结束",
                 "ok" if result.get("ok") else "err",

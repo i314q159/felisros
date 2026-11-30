@@ -303,7 +303,7 @@ def version_for_package(package):
     for name, meta in PACKAGES.items():
         if meta.get("base") == package:
             return name
-    match = re.match(r"^ros-([a-z]+)-ros-base$", package)
+    match = re.match(r"^ros-([a-z0-9-]+)-ros-base$", package)
     return match.group(1) if match else None
 
 
