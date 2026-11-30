@@ -4,7 +4,9 @@ import signal
 import subprocess
 import time
 
-PATTERN = "[a]pp.py --no-browser"
+# 只匹配安装目录下的 felisros 进程，避免误杀其他 app.py --port；
+# 同时兼容旧版本以 --no-browser 启动的实例，新版本默认不带该参数。
+PATTERN = "[/]felisros/app/[a]pp[.]py( --no-browser)? --port"
 UNIT = "felisros.service"
 UNIT_DIR = ".config/systemd/user"
 
@@ -28,11 +30,13 @@ def start_command(launcher, port):
         "for _i in 1 2 3 4 5 6 7 8 9 10; do "
         "pgrep -f '{pattern}' >/dev/null 2>&1 || break; sleep 0.3; done; "
     ).format(pattern=PATTERN)
+    # 不带 --no-browser：与本机启动一致，由 app.py 默认尝试打开浏览器，
+    # 没有图形环境时打开失败不影响服务。
     start = (
         "if command -v setsid >/dev/null 2>&1; then "
-        "setsid {launcher} --no-browser --port {port} </dev/null >/dev/null 2>&1 & "
+        "setsid {launcher} --port {port} </dev/null >/dev/null 2>&1 & "
         "else "
-        "nohup {launcher} --no-browser --port {port} </dev/null >/dev/null 2>&1 & "
+        "nohup {launcher} --port {port} </dev/null >/dev/null 2>&1 & "
         "fi"
     ).format(launcher=shlex.quote(launcher), port=int(port))
     return "{stop}; {wait}{start}".format(stop=stop_command(), wait=wait, start=start)

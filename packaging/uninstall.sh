@@ -2,7 +2,7 @@
 set -e
 PREFIX="${HOME}/.local"
 APP_DIR="${PREFIX}/share/felisros"
-pkill -f '[a]pp.py --no-browser' 2>/dev/null || true
+pkill -f '[/]felisros/app/[a]pp[.]py( --no-browser)? --port' 2>/dev/null || true
 if [ -d "$APP_DIR" ]; then
   rm -r "$APP_DIR"
 fi

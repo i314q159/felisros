@@ -342,10 +342,10 @@ def restart_service(app_root, port=8737, exit_current=False):
     except (OSError, subprocess.SubprocessError):
         pass
     try:
+        # 不带 --no-browser：重启后默认尝试打开浏览器。
         argv = [
             sys.executable,
             os.path.join(app_root, "app.py"),
-            "--no-browser",
             "--port",
             str(port),
         ]

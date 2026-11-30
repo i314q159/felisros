@@ -66,14 +66,14 @@ Python 只用标准库，前端资源全部随项目附带、不加载任何 CDN
 | Linux 真实安装 ROS | `sudo`、`apt-get` 或 `aptitude`、`curl` 或 `wget`、`coreutils`（`base64`、`install`、`cp`、`tee`）、`sed` |
 | 设备发现 | `ip`、`ping`（iproute2 / iputils） |
 | 局域网批量部署与遥控 | `ssh` 客户端；目标设备需可 SSH 登录并具备 sudo 权限 |
-| 后台运行与退出 | 分发后自动后台启动（不设置开机自启），设备上可用 `felisros --stop` 退出 |
+| 后台运行与退出 | 分发后自动后台启动（不设置开机自启，默认尝试打开浏览器），设备上可用 `felisros --stop` 退出 |
 | 安装 / 卸载 / 打包脚本 | POSIX `sh`、`cp`、`sed`、`pkill`（卸载）、`crontab`（可选清理） |
 
 Windows / macOS 作为控制端只需要 Python 3 与浏览器；上面的系统命令只在被控的 Linux 设备上执行。
 
 ## 运行
 
-真实安装必须在 Linux 上、且有 sudo 权限。
+真实安装必须在 Linux 上、由普通用户运行，且该用户具备 sudo 权限；felisros 禁止以 root 身份安装 ROS。
 
 ```bash
 cd felisros
@@ -135,7 +135,7 @@ felisros
 
 启动器 `felisros` 直接打开网页端界面，无需任何第三方依赖。网页端同时用于局域网分发与本地控制；默认监听所有网卡地址，可用 `--host 127.0.0.1` 改为只监听本机。
 
-注册桌面入口和 `install.sh` 都不会写开机自启：远程分发时由控制端在目标设备上后台拉起一次（`setsid` 启动，SSH 断开也继续跑），设备重启后需要时手动运行 `felisros`。退出后台服务用 `felisros --stop`。
+注册桌面入口和 `install.sh` 都不会写开机自启：远程分发时由控制端在目标设备上后台拉起一次（`setsid` 启动，SSH 断开也继续跑；默认像本机启动一样尝试打开浏览器，没有图形环境时会自动跳过），设备重启后需要时手动运行 `felisros`。退出后台服务用 `felisros --stop`。
 
 ## 配置文件一键部署
 
@@ -252,7 +252,7 @@ curl -fsSL http://<Windows 的局域网 IP>:8737/install.sh | sh
 
 1. 勾选本机网卡（可多选，也可填写额外 CIDR；全部留空则扫描所有网卡），点「扫描设备」，默认只列出 Linux 设备。
 2. 勾选目标设备，可逐台覆盖用户名 / SSH 密码 / Sudo 密码，也可在「统一登录信息」里一次填好（SSH 密码留空表示使用密钥登录）。
-3. 设置并发数与服务端口，点「批量分发软件」。分发完成后目标设备上的 felisros 会在后台启动（不设置开机自启）；需要退出时在设备上执行 `felisros --stop`，重启后手动运行 `felisros` 即可。
+3. 设置并发数与服务端口，点「批量分发软件」。分发完成后目标设备上的 felisros 会在后台启动（不设置开机自启，默认尝试打开浏览器）；需要退出时在设备上执行 `felisros --stop`，重启后手动运行 `felisros` 即可。
 
 它与「局域网批量部署」共用同一套批量引擎（`software` 任务）和结果回传：每台设备的架构、用时与成功/失败原因直接显示在面板下方，也可点「导出报告 JSON」保存。目标机只需能 SSH 登录、有 `python3`，无需预装任何客户端。被动安装与主动分发可以并存——想让别人自己装就发安装命令，想统一部署就用这个面板。
 
@@ -282,7 +282,7 @@ python3 app.py --apply-update --update-seed http://192.168.1.20:8737
 
 批量部署支持五种任务，在「部署任务」下拉框切换：
 
-- **先分发 felisros 软件，再遥控安装 ROS（`rollout`，默认）**：这是完整的两步流水线。第一步通过 SSH 把安装包推到设备、装到用户目录并在后台启动服务（不设置开机自启，也不会写 systemd 单元或 crontab）。第二步把选好的 `felisros/deploy/v1` 配置文件下发到设备，**调用设备上刚装好的 felisros 本机 API 遥控执行安装**，完成后把成功/失败、ROS 版本、镜像源、原因和用时回传到 Windows 端。目标机只需 SSH 和 `python3`，不用预装任何东西。
+- **先分发 felisros 软件，再遥控安装 ROS（`rollout`，默认）**：这是完整的两步流水线。第一步通过 SSH 把安装包推到设备、装到用户目录并在后台启动服务（不设置开机自启，默认尝试打开浏览器，也不会写 systemd 单元或 crontab）。第二步把选好的 `felisros/deploy/v1` 配置文件下发到设备，**调用设备上刚装好的 felisros 本机 API 遥控执行安装**，完成后把成功/失败、ROS 版本、镜像源、原因和用时回传到 Windows 端。目标机只需 SSH 和 `python3`，不用预装任何东西。
 - **先更新 felisros，再遥控安装 ROS（`update_rollout`）**：让已装 felisros 的设备从指定更新源拉取最新版本、重启服务，再把配置下发并遥控安装 ROS。未安装 felisros 的设备会自动改为分发当前版本。
 - **只分发 felisros 软件（`software`）**：仅做软件分发，不安装 ROS。
 - **只更新已安装的 felisros（`update`）**：设备从更新源拉取新版本、校验、替换并重启；回传更新后的版本号和用时。
