@@ -79,3 +79,27 @@
 - ROS 软件源使用签名校验；需要自建源时公钥随程序内置，离线或只有内网的环境同样可用。
 - 导入的配置、版本清单和设备清单都会经过严格校验，避免被当作命令执行。
 - 安装 ROS 需要用普通用户发起（该用户需具备 sudo 权限），程序会拒绝以 root 身份安装。
+
+## 快速开始
+
+### Linux
+
+```sh
+git clone --depth=1 --branch main https://github.com/i314q159/felisros
+cd felisros
+
+# Linux
+python3 app.py
+```
+
+### Windows
+
+```sh
+git clone --depth=1 --branch main https://github.com/i314q159/felisros
+cd felisros
+
+# Windows
+python app.py
+```
+
+浏览器打开 <http://127.0.0.1:8737/>
