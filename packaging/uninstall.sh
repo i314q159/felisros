@@ -7,6 +7,7 @@ if [ -d "$APP_DIR" ]; then
   rm -r "$APP_DIR"
 fi
 rm -f "${PREFIX}/bin/felisros" "${PREFIX}/share/applications/felisros.desktop"
+rm -f "${PREFIX}/share/icons/hicolor/scalable/apps/felisros.svg"
 rm -f "${HOME}/.config/systemd/user/felisros.service"
 crontab -l 2>/dev/null | grep -v 'felisros --no-browser' | crontab - 2>/dev/null || true
 RUNTIME="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
